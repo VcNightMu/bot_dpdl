@@ -29,7 +29,8 @@ from resolver.special_levels import (
     is_excluded_level,
     normalize_operation,
 )
-from qq_bot.commands.uncleared import filter_uncleared, handle_uncleared
+from qq_bot.commands.uncleared import handle_uncleared
+from resolver.missing_calc import build_eligible
 
 
 class TestSpecialLevelSets:
@@ -88,44 +89,38 @@ class TestSpecialLevelSets:
         assert EXCLUDED_EPISODES == {"纷争演绎", "荷谟伊智境"}
 
 
-class TestFilterUnclearedSpecialLevels:
+class TestSpecialLevelsInEligibility:
+    """特殊关卡在「可提交槽位」构建阶段就被剔除。"""
+
     def test_drops_special_levels(self):
-        items = [
-            {"operation": "PV-4", "difficulty": "normal"},
-            {"operation": "PV-SP-1", "difficulty": "normal"},
-            {"operation": "PV-SP-2", "difficulty": "normal"},
-            {"operation": "PV-SP-3", "difficulty": "normal"},
-        ]
-        out = filter_uncleared(items, None)
-        assert [x["operation"] for x in out] == ["PV-4"]
+        eligible = build_eligible([
+            ("PV-4", "体面来宾", False),
+            ("PV-SP-1", "试演烟花秀", False),
+            ("PV-SP-2", "即兴烟花秀", False),
+            ("PV-SP-3", "狂欢之夜烟花秀", False),
+        ])
+        assert {k[0] for k in eligible} == {"PV-4"}
 
     def test_drops_case_insensitively(self):
-        items = [{"operation": "pv-sp-1", "difficulty": "normal"},
-                 {"operation": "PV-1", "difficulty": "normal"}]
-        out = filter_uncleared(items, None)
-        assert [x["operation"] for x in out] == ["PV-1"]
+        eligible = build_eligible([
+            ("pv-sp-1", "试演烟花秀", False),
+            ("PV-1", "失途", False),
+        ])
+        assert {k[0] for k in eligible} == {"PV-1"}
 
     def test_all_special_returns_empty(self):
-        items = [{"operation": "PV-SP-1", "difficulty": "normal"},
-                 {"operation": "PV-SP-2", "difficulty": "normal"}]
-        assert filter_uncleared(items, None) == []
+        eligible = build_eligible([
+            ("PV-SP-1", "试演烟花秀", False),
+            ("PV-SP-2", "即兴烟花秀", False),
+        ])
+        assert eligible == {}
 
-    def test_challenge_equivalence_still_works(self):
-        """剔除特殊关卡后，突袭等效普通的规则照常生效。"""
-        idx = {"by_operation": {"PV-EX-2": {"has_challenge": True}}}
-        items = [{"operation": "PV-EX-2", "difficulty": "normal"},
-                 {"operation": "PV-SP-1", "difficulty": "normal"}]
-        assert filter_uncleared(items, idx) == []
-
-    def test_challenge_kept_when_only_challenge(self):
-        idx = {"by_operation": {"PV-EX-2": {"has_challenge": True}}}
-        items = [{"operation": "PV-EX-2", "difficulty": "challenge"}]
-        assert len(filter_uncleared(items, idx)) == 1
-
-    def test_does_not_touch_normal_levels(self):
-        items = [{"operation": "PV-4", "difficulty": "normal"},
-                 {"operation": "PV-10", "difficulty": "normal"}]
-        assert len(filter_uncleared(items, None)) == 2
+    def test_normal_levels_kept(self):
+        eligible = build_eligible([
+            ("PV-4", "体面来宾", False),
+            ("PV-10", "铳响", False),
+        ])
+        assert len(eligible) == 2
 
 
 class TestHandleUnclearedExcludedEpisode:

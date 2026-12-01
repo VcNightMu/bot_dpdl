@@ -96,18 +96,20 @@ def _dedup_infos(infos: list[dict[str, Any]], key_fn) -> list[dict[str, Any]]:
 def build_operation_index(menu_data: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """从 menu 树构建关卡索引
 
-    返回四个字典：
+    返回五个字典：
     - by_operation:       { "M8-8": { cn_name, episode, story, has_challenge }, ... }
     - by_cn_name:         { "破碎日冕": { operation, episode, story, has_challenge }, ... }
+    - by_episode:         { "惊霆无声": [info, ...], ... }（按 menu 顺序，供 #未通关 算分母）
     - duplicates:         { "SV-5": [info1, info2], ... }（同一代号对应多个不同关卡）
     - cn_name_duplicates: { "故友重逢": [info1, info2], ... }（同一中文名对应多个不同关卡）
 
     重复判定不区分是否同活动：只要同一代号/中文名对应多个不同关卡即视为多义，
     统一交由上层提示用户选择（覆盖剿灭作战"地区名"同活动多关卡、危机合约"同图多期"等场景）。
     """
-    # 收集阶段：按代号 / 中文名分组
+    # 收集阶段：按代号 / 中文名 / 活动分组
     op_groups: dict[str, list[dict[str, Any]]] = {}
     cn_groups: dict[str, list[dict[str, Any]]] = {}
+    by_episode: dict[str, list[dict[str, Any]]] = {}
 
     for story_node in menu_data:
         story = story_node.get("story", "")
@@ -128,6 +130,7 @@ def build_operation_index(menu_data: list[dict[str, Any]]) -> dict[str, dict[str
 
                 key = operation.upper()
                 op_groups.setdefault(key, []).append(info)
+                by_episode.setdefault(episode, []).append(info)
                 if cn_name:
                     cn_groups.setdefault(cn_name, []).append(info)
 
@@ -151,6 +154,7 @@ def build_operation_index(menu_data: list[dict[str, Any]]) -> dict[str, dict[str
     return {
         "by_operation": by_operation,
         "by_cn_name": by_cn_name,
+        "by_episode": by_episode,
         "duplicates": duplicates,
         "cn_name_duplicates": cn_name_duplicates,
     }
