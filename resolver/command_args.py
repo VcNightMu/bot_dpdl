@@ -76,14 +76,29 @@ def parse_episode_category(
     #
     # 坑：CATEGORY_ALIASES 把练度代号也注册成了流派别名
     # （180→精一满级、1604→精一满级四星队、114→精一1级四星队 …），
-    # 所以纯数字 token 既可能是末尾数字、也可能是流派。末尾是数字时一律
-    # 当数字处理并跳过，否则「#待压人 X 四星队 180」会把 180 当流派。
+    # 所以纯数字 token 既可能是末尾数字、也可能是流派。
+    #
+    # 判定规则：末尾是纯数字时，看它前一个 token 能否识别为流派 ——
+    #   · 前一个能识别成流派（#待压人 X 四星队 180）→ 末尾是可选数字
+    #   · 前一个不能识别（#未通关 惊霆无声 114）→ 末尾数字当流派
+    # 这样既保留「数字参数」语义，也让纯数字流派别名可用。
+    last_i = len(parts) - 1
+    last_tok = parts[last_i]
+    last_is_number = bool(_NUMBER_RE.match(last_tok))
+    last_is_category = bool(normalize_category(last_tok))
+    prev_is_category = (
+        last_i >= 1 and bool(normalize_category(parts[last_i - 1]))
+    )
+    treat_last_as_number = last_is_number and (
+        not last_is_category or prev_is_category
+    )
+
     category: str | None = None
     category_idx = -1
 
     for i in range(len(parts) - 1, -1, -1):
         tok = parts[i]
-        if i == len(parts) - 1 and _NUMBER_RE.match(tok):
+        if i == last_i and treat_last_as_number:
             continue  # 末尾的纯数字是可选数字，不是流派
         resolved = normalize_category(tok)
         if resolved:
