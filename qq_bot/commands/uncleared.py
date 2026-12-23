@@ -113,11 +113,13 @@ async def handle_uncleared(
         return "查询失败，请稍后重试"
 
     # 聚合查询跨活动去重（同一关卡只保留一条）
+    # Key 用 (代号, 中文名, 难度)：剿灭作战的 operation 是地区名，多张图共用
     if is_aggregate:
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[str, str, str]] = set()
         deduped: list[dict] = []
         for item in missing:
-            key = (item["operation"].upper(), item["difficulty"])
+            key = (item["operation"].upper(), item.get("cn_name", ""),
+                   item["difficulty"])
             if key in seen:
                 continue
             seen.add(key)

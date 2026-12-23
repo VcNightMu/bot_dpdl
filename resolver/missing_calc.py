@@ -38,23 +38,28 @@ def is_noncombat(operation: str) -> bool:
     return "-TR-" in u or u.startswith("TR-") or "-P-" in u or u.startswith("P-")
 
 
-def build_eligible(operations: Iterable[tuple[str, str, bool]]) -> dict[tuple[str, str], str]:
+def build_eligible(operations: Iterable[tuple[str, str, bool]]) -> dict[tuple[str, str, str], str]:
     """构建「可提交槽位」表。
 
     operations: 可迭代的 (operation, cn_name, has_challenge)。
 
-    返回 {(关卡代号大写, 难度): 中文名}，按输入顺序插入
+    返回 {(关卡代号大写, 中文名, 难度): 中文名}，按输入顺序插入
     （保证同一个关卡的普通、突袭相邻排列）。
+
+    ⚠️ 必须把 cn_name 纳入标识：剿灭作战的 operation 是**地区名**
+    （乌萨斯/炎国…），同一个代号对应多张地图；只按 operation 去重会把
+    同地区的关卡坍缩成一个槽位（曾导致 `#未通关 剿灭` 只报 5 条）。
     """
-    eligible: dict[tuple[str, str], str] = {}
+    eligible: dict[tuple[str, str, str], str] = {}
     for operation, cn_name, has_challenge in operations:
         if is_noncombat(operation) or is_excluded_level(operation):
             continue
         op = normalize_operation(operation)
-        eligible[(op, NORMAL)] = cn_name
+        cn = (cn_name or "").strip()
+        eligible[(op, cn, NORMAL)] = cn
         # 仅突袭为固定干员的关卡：普通仍可打，只排除突袭槽位
         if has_challenge and op not in CHALLENGE_ONLY_FIXED:
-            eligible[(op, CHALLENGE)] = cn_name
+            eligible[(op, cn, CHALLENGE)] = cn
     return eligible
 
 
@@ -68,44 +73,47 @@ def _field(record: Any, name: str) -> Any:
     return getattr(record, name, None)
 
 
-def covered_pairs(records: Iterable[Any]) -> set[tuple[str, str]]:
-    """把记录列表转成 {(关卡, 难度)} 集合（有记录 = 该槽位已通关）。"""
-    pairs: set[tuple[str, str]] = set()
+def covered_pairs(records: Iterable[Any]) -> set[tuple[str, str, str]]:
+    """把记录列表转成 {(关卡, 中文名, 难度)} 集合（有记录 = 该槽位已通关）。"""
+    pairs: set[tuple[str, str, str]] = set()
     for rec in records:
         op = normalize_operation(_field(rec, "operation") or "")
         if not op:
             continue
+        cn = (_field(rec, "cn_name") or "").strip()
         raw = (_field(rec, "operation_type") or NORMAL)
         diff = CHALLENGE if str(raw).lower() == CHALLENGE else NORMAL
-        pairs.add((op, diff))
+        pairs.add((op, cn, diff))
     return pairs
 
 
-def compute_missing(eligible: dict[tuple[str, str], str],
-                    records: Iterable[Any]) -> list[dict[str, str]]:
+def compute_missing(
+    eligible: dict[tuple[str, str, str], str],
+    records: Iterable[Any],
+) -> list[dict[str, str]]:
     """计算未通关的「关卡×难度」，按 eligible 的插入顺序返回。
 
     返回 [{"operation", "cn_name", "difficulty"}, ...]
     """
     covered = covered_pairs(records)
 
-    # 突袭记录可视为同关的普通记录
+    # 突袭记录可视为同关的普通记录（同一 (代号, 中文名) 才算同关）
     effective = set(covered)
-    for op, diff in covered:
-        if diff == CHALLENGE and (op, NORMAL) in eligible:
-            effective.add((op, NORMAL))
+    for op, cn, diff in covered:
+        if diff == CHALLENGE and (op, cn, NORMAL) in eligible:
+            effective.add((op, cn, NORMAL))
 
     return [
         {"operation": op, "cn_name": cn, "difficulty": diff}
-        for (op, diff), cn in eligible.items()
-        if (op, diff) not in effective
+        for (op, cn, diff) in eligible
+        if (op, cn, diff) not in effective
     ]
 
 
 def count_slots(missing: Iterable[dict[str, str]]) -> tuple[int, int, int]:
     """统计 (关卡数, 普通缺口, 突袭缺口)。"""
     items = list(missing)
-    levels = len({it["operation"] for it in items})
+    levels = len({(it["operation"], it.get("cn_name", "")) for it in items})
     normal = sum(1 for it in items if it["difficulty"] == NORMAL)
     challenge = sum(1 for it in items if it["difficulty"] == CHALLENGE)
     return levels, normal, challenge

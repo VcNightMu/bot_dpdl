@@ -125,7 +125,7 @@ class TestQuery:
 
     @pytest.mark.asyncio
     async def test_successful_query(self):
-        client = mock_client([rec("12-1", "challenge")])
+        client = mock_client([rec("12-1", "challenge", "静候驾临")])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient:
             MockClient.return_value = client
             result = await handle_uncleared(
@@ -149,7 +149,8 @@ class TestQuery:
     @pytest.mark.asyncio
     async def test_challenge_covers_normal(self):
         """突袭有记录 → 该关普通也算过，只不该再出现在普通行"""
-        client = mock_client([rec("12-1", "challenge"), rec("H12-1", "normal")])
+        client = mock_client([rec("12-1", "challenge", "静候驾临"),
+                              rec("H12-1", "normal", "惊霆行动-1")])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient:
             MockClient.return_value = client
             result = await handle_uncleared(
@@ -159,8 +160,9 @@ class TestQuery:
     @pytest.mark.asyncio
     async def test_teaching_level_excluded(self):
         """TR 教学关不参与统计（即使没有记录）"""
-        client = mock_client([rec("12-1", "normal"), rec("12-1", "challenge"),
-                              rec("H12-1", "normal")])
+        client = mock_client([rec("12-1", "normal", "静候驾临"),
+                              rec("12-1", "challenge", "静候驾临"),
+                              rec("H12-1", "normal", "惊霆行动-1")])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient:
             MockClient.return_value = client
             result = await handle_uncleared(
@@ -171,7 +173,7 @@ class TestQuery:
     @pytest.mark.asyncio
     async def test_special_level_excluded(self):
         """固定编队/剧情等特殊关卡不参与统计"""
-        client = mock_client([rec("PV-1", "normal")])
+        client = mock_client([rec("PV-1", "normal", "失途")])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient:
             MockClient.return_value = client
             result = await handle_uncleared(
@@ -219,7 +221,7 @@ class TestAggregate:
     @pytest.mark.asyncio
     async def test_aggregate_two_episodes(self):
         """剿灭 → 两个子活动各查一次"""
-        client = mock_client([rec("乌萨斯", "normal")])
+        client = mock_client([])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient:
             MockClient.return_value = client
             result = await handle_uncleared(
@@ -229,16 +231,50 @@ class TestAggregate:
 
     @pytest.mark.asyncio
     async def test_aggregate_dedup(self):
-        """跨子活动的同一关卡只保留一条"""
-        client = mock_client([rec("乌萨斯", "normal")])
+        """跨子活动的同一关卡（代号+中文名相同）只保留一条"""
+        dedup_index = {
+            "by_operation": {},
+            "by_episode": {
+                "长期委托": [op("乌萨斯", "切尔诺伯格", False)],
+                "轮换委托": [op("乌萨斯", "切尔诺伯格", False)],
+            },
+        }
+        client = mock_client([])
         with patch("qq_bot.commands.uncleared.WikiClient") as MockClient, \
              patch("qq_bot.commands.uncleared.format_uncleared") as mock_fmt:
             MockClient.return_value = client
             mock_fmt.return_value = "formatted"
             await handle_uncleared(
-                make_match("#未通关 剿灭 四星队"), 1, 1, operation_index=INDEX)
+                make_match("#未通关 剿灭 四星队"), 1, 1, operation_index=dedup_index)
             passed = mock_fmt.call_args[0][2]
             assert len(passed) == 1
+
+    @pytest.mark.asyncio
+    async def test_annihilation_same_region_kept_apart(self):
+        """剿灭：同地区多张图不能被合并（改回 cn_name 标识的回归测试）"""
+        ann_index = {
+            "by_operation": {},
+            "by_episode": {
+                "长期委托": [op("乌萨斯", "切尔诺伯格", False)],
+                "轮换委托": [
+                    op("炎国", "龙门商业街", False),
+                    op("炎国", "龙门市区", False),
+                    op("炎国", "千嶂边城", False),
+                ],
+            },
+        }
+        client = mock_client([rec("炎国", "normal", "龙门市区")])
+        with patch("qq_bot.commands.uncleared.WikiClient") as MockClient, \
+             patch("qq_bot.commands.uncleared.format_uncleared") as mock_fmt:
+            MockClient.return_value = client
+            mock_fmt.return_value = "formatted"
+            await handle_uncleared(
+                make_match("#未通关 剿灭 四星队"), 1, 1, operation_index=ann_index)
+            passed = mock_fmt.call_args[0][2]
+            names = sorted(p["cn_name"] for p in passed)
+            # 龙门外环/龙门市区/千嶂边城 三张图共享「炎国」代号，不能合并
+            assert "千嶂边城" in names and "龙门商业街" in names
+            assert "龙门市区" not in names
 
 
 class TestExcludedEpisode:
@@ -261,10 +297,10 @@ class TestMissingCalc:
 
     def test_build_eligible_slots(self):
         eligible = build_eligible([("12-1", "A", True), ("H12-1", "B", False)])
-        assert eligible[("12-1", "normal")] == "A"
-        assert eligible[("12-1", "challenge")] == "A"
-        assert eligible[("H12-1", "normal")] == "B"
-        assert ("H12-1", "challenge") not in eligible
+        assert eligible[("12-1", "A", "normal")] == "A"
+        assert eligible[("12-1", "A", "challenge")] == "A"
+        assert eligible[("H12-1", "B", "normal")] == "B"
+        assert ("H12-1", "B", "challenge") not in eligible
 
     def test_build_eligible_exclusions(self):
         eligible = build_eligible([
@@ -274,6 +310,28 @@ class TestMissingCalc:
         ])
         assert {k[0] for k in eligible} == {"12-1"}
 
+    def test_duplicate_operation_distinct_cn(self):
+        """剿灭：operation 是地区名，多张图共用 → 必须按 cn_name 区分"""
+        eligible = build_eligible([
+            ("炎国", "龙门外环", False),
+            ("炎国", "龙门市区", False),
+            ("乌萨斯", "切尔诺伯格", False),
+        ])
+        assert len(eligible) == 3
+
+    def test_annihilation_missing_not_collapsed(self):
+        eligible = build_eligible([
+            ("炎国", "龙门外环", False),
+            ("炎国", "龙门市区", False),
+            ("乌萨斯", "切尔诺伯格", False),
+        ])
+        records = [
+            rec("炎国", "normal", "龙门外环"),
+            rec("乌萨斯", "normal", "切尔诺伯格"),
+        ]
+        missing = compute_missing(eligible, records)
+        assert [(m["operation"], m["cn_name"]) for m in missing] == [("炎国", "龙门市区")]
+
     def test_compute_missing_both(self):
         eligible = build_eligible([("12-1", "A", True)])
         missing = compute_missing(eligible, [])
@@ -282,12 +340,12 @@ class TestMissingCalc:
 
     def test_compute_missing_challenge_covers_normal(self):
         eligible = build_eligible([("12-1", "A", True)])
-        missing = compute_missing(eligible, [rec("12-1", "challenge")])
+        missing = compute_missing(eligible, [rec("12-1", "challenge", "A")])
         assert missing == []
 
     def test_compute_missing_normal_only(self):
         eligible = build_eligible([("12-1", "A", True)])
-        missing = compute_missing(eligible, [rec("12-1", "normal")])
+        missing = compute_missing(eligible, [rec("12-1", "normal", "A")])
         assert [(m["operation"], m["difficulty"]) for m in missing] == [("12-1", "challenge")]
 
     def test_count_slots(self):
@@ -301,5 +359,7 @@ class TestMissingCalc:
     def test_dict_records_supported(self):
         """既支持 BotRecord 也支持原始 dict"""
         eligible = build_eligible([("12-1", "A", True)])
-        missing = compute_missing(eligible, [{"operation": "12-1", "operationType": "challenge"}])
+        missing = compute_missing(
+            eligible, [{"operation": "12-1", "cn_name": "A",
+                        "operationType": "challenge"}])
         assert missing == []
